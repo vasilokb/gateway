@@ -1,0 +1,25 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: hello-route
+  namespace: default
+spec:
+  parentRefs:
+  - name: hello-gateway
+    sectionName: https
+  hostnames:
+  - "hello.local"
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /
+    backendRefs:
+    - name: api-gateway
+      port: 80
+    filters:
+    - type: RequestHeaderModifier
+      requestHeaderModifier:
+        add:
+        - name: X-Gateway-Type
+          value: "gateway-api-v3"

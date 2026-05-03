@@ -1,0 +1,52 @@
+﻿@startuml deployment-v1
+!theme plain
+skinparam componentStyle uml2
+skinparam rectangleBorderColor #444444
+skinparam packageBorderColor #888888
+
+title Версия 1: Классический Ingress-стек\n(Базовая отказоустойчивость)
+
+actor "Внешний клиент\n(HTTP-запрос)" as client
+
+package "DMZ (Perimeter Network)" #FFE0B2 {
+    rectangle "== LoadBalancer\n== minikube tunnel\n---\nТочка соприкосновения\nвнешней сети и кластера\n---\nВнешний IP -> Внутренний IP" as lb #FFCC80
+}
+
+package "Kubernetes Cluster" {
+
+    package "Ingress Layer\n(Слой маршрутизации L7)" #BBDEFB {
+        rectangle "== NGINX Ingress Controller\n== (minikube addon)\n---\nРоль: Терминация HTTP,\nмаршрутизация по Host/Path\n---\nТип: Ingress Controller\nКласс: nginx" as ctrl #90CAF9
+        rectangle "== ingress.yaml\n== kind: Ingress\n---\napiVersion: networking.k8s.io/v1\n---\nПравило:\n  path: /\n  backend: hello-service :80\n---\nРоль: Декларативное описание\nмаршрута (Rules)" as rules #64B5F6
+    }
+
+    package "Service Layer\n(Слой абстракции и балансировки L4)" #C8E6C9 {
+        rectangle "== app.yaml (Service)\n== kind: Service\n---\nmetadata.name: hello-service\ntype: ClusterIP :80\nselector: app=hello\n---\nРоль: Виртуальный IP,\nобъединяющий группу подов\n---\nМеханика:\n  - L4 Round Robin\n  - Health Checks\n  - Автоисключение\n    упавших подов" as svc #A5D6A7
+    }
+
+    package "Compute Layer\n(Слой исполнения)" #E1BEE7 {
+        rectangle "== app.yaml (Deployment)\n== kind: Deployment\n---\nmetadata.name: hello-v1\nreplicas: 3\nstrategy: RollingUpdate\n---\nРоль: Управление жизненным\nциклом реплик\n---\nSelf-healing:\n  Pod убит = новый создаётся\n  автоматически" as deploy #CE93D8
+        rectangle "== Dockerfile\n== FROM nginx:alpine\n---\nEntrypoint генерирует HTML\nс hostname при старте\n---\nЗачем: Визуализация\nработы балансировщика\n(каждый под = свой ID)" as docker #BA68C8
+    }
+}
+
+client -down-> lb : HTTP :80
+lb -down-> ctrl : forward
+ctrl -down-> rules : read rules
+rules -down-> svc : route to service
+svc -down-> deploy : Round Robin
+
+docker ..> deploy : builds image
+
+legend bottom
+  |= Файл | Kind | Роль в архитектуре |
+  | Dockerfile | - | Образ с hostname для визуализации |
+  | app.yaml | Deployment + Service | 3 реплики + ClusterIP балансировка |
+  | ingress.yaml | Ingress | L7-маршрут: / -> hello-service |
+
+  **Что доказывает v1:**
+  - Балансировка Round Robin (3 пода)
+  - Self-healing (Pod убит = Deployment создаёт новый)
+  - L7-маршрутизация через Ingress Rules
+endlegend
+
+@enduml

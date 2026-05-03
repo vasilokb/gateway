@@ -1,0 +1,77 @@
+﻿@startuml deployment-v2
+!theme plain
+skinparam componentStyle uml2
+skinparam rectangleBorderColor #444444
+skinparam packageBorderColor #888888
+
+title Версия 2: Ingress + API Gateway\n(Реальная банковская архитектура)
+
+actor "Внешний клиент\n(HTTP + Bearer JWT)" as client
+
+package "DMZ (Perimeter Network)" #FFE0B2 {
+    rectangle "== LoadBalancer\n== minikube tunnel\n---\nТочка соприкосновения\nвнешней сети и кластера" as lb #FFCC80
+}
+
+package "Kubernetes Cluster" {
+
+    package "Ingress Layer\n(Слой маршрутизации L7 - ПАССИВНЫЙ)" #BBDEFB {
+        rectangle "== NGINX Ingress Controller\n== (minikube addon)\n---\nРоль: Только труба\nНикакой бизнес-логики\n---\nТип: Ingress Controller\nКласс: nginx" as ctrl #90CAF9
+        rectangle "== ingress.yaml\n== kind: Ingress\n---\napiVersion: networking.k8s.io/v1\n---\nПравило:\n  path: /\n  backend: api-gateway :80\n---\nНикаких аннотаций!\nВся логика в API Gateway" as rules #64B5F6
+    }
+
+    package "API Gateway Layer\n(Слой интеллекта и безопасности)\n== Отдельный Deployment ==\n== Роль: Brain ==" #C8E6C9 {
+
+        rectangle "== api-gateway.yaml\n== kind: Deployment (2 replicas)\n== kind: Service (ClusterIP :80)\n---\nmetadata.name: api-gateway\nimage: my-api-gateway:v2fix\n---\nРоль: Единая точка\nбезопасности и управления\nтрафиком" as gw_deploy #A5D6A7
+
+        rectangle "== nginx.conf\n== Конфигурация OpenResty\n---\nupstream hello_v1:\n  hello-service-v1:80\nupstream hello_v2_beta:\n  hello-service-v2-beta:80\n---\nlocation /:\n  1. Rate Limit (100 r/s)\n  2. JWT Auth (access_by_lua)\n  3. Canary (Lua random 90/10)\nlocation /health:\n  Публичный (без JWT)" as gw_conf #81C784
+
+        rectangle "== jwt-validator.lua\n== Lua-модуль\n---\nvalidate_jwt():\n  - Проверка Authorization header\n  - Извлечение Bearer token\n  - Установка X-User-ID\n  - Установка X-User-Role\n  - 401 если нет токена\n  - 403 если невалидный\n---\nПаттерн: Auth Offloading\n(проверка до бэкенда)" as jwt #66BB6A
+
+        rectangle "== Dockerfile.api-gateway\n== FROM openresty/openresty:alpine\n---\nCOPY nginx.conf\nCOPY jwt-validator.lua\n---\nOpenResty = NGINX + LuaJIT\n(Позволяет писать логику\nна Lua внутри nginx)" as gw_docker #4CAF50
+    }
+
+    package "Service Layer\n(Слой абстракции L4)" #E1BEE7 {
+        rectangle "== app-v1.yaml\n== kind: Service\n---\nname: hello-service-v1\ntype: ClusterIP :80\nselector: app=hello, version=v1\n---\nBackend: Stable версия" as svc_v1 #CE93D8
+        rectangle "== app-v2-beta.yaml\n== kind: Service\n---\nname: hello-service-v2-beta\ntype: ClusterIP :80\nselector: app=hello, version=v2-beta\n---\nBackend: Canary версия" as svc_v2 #BA68C8
+    }
+
+    package "Compute Layer\n(Слой исполнения)" #FFF9C4 {
+        rectangle "== app-v1.yaml\n== kind: Deployment\n---\nreplicas: 3 (Stable)\nimage: my-hello-app:v1" as dep_v1 #FFF176
+        rectangle "== app-v2-beta.yaml\n== kind: Deployment\n---\nreplicas: 1 (Canary)\nimage: my-hello-app:v2-beta" as dep_v2 #FFEE58
+    }
+}
+
+client -down-> lb : HTTP + Bearer JWT
+lb -down-> ctrl : forward
+ctrl -down-> rules : read rules
+rules -down-> gw_deploy : :80
+
+gw_deploy .> gw_conf : читает
+gw_deploy .> jwt : вызывает
+gw_deploy .> gw_docker : собирает
+
+gw_deploy -down-> svc_v1 : 90% (Lua canary)
+gw_deploy -down-> svc_v2 : 10% (Lua canary)
+
+svc_v1 -down-> dep_v1
+svc_v2 -down-> dep_v2
+
+legend bottom
+  |= Файл | Kind | Роль | Владелец |
+  | ingress.yaml | Ingress | Пассивная труба | Платформенная команда |
+  | api-gateway.yaml | Deployment + Service | Мозг (JWT + Canary + Rate) | Команда безопасности |
+  | nginx.conf | ConfigMap-like | Конфиг OpenResty | Команда безопасности |
+  | jwt-validator.lua | Lua-модуль | Проверка JWT | Команда безопасности |
+  | app-v1.yaml | Deployment + Service | Stable backend | Команда разработки |
+  | app-v2-beta.yaml | Deployment + Service | Canary backend | Команда разработки |
+
+  **Паттерн: Ingress = труба, API Gateway = мозг**
+
+  **Что доказывает v2:**
+  - JWT Auth Offloading (проверка до бэкенда)
+  - Canary Deployment (90/10 через Lua)
+  - Rate Limiting (защита от DDoS)
+  - Разделение ответственности (Ingress != API Gateway)
+endlegend
+
+@enduml

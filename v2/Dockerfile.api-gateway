@@ -1,0 +1,10 @@
+FROM openresty/openresty:alpine
+
+RUN mkdir -p /var/log/nginx
+
+COPY nginx.conf /usr/local/openresty/nginx/conf/nginx.conf
+COPY jwt-validator.lua /etc/nginx/jwt-validator.lua
+
+EXPOSE 80
+
+CMD ["nginx", "-g", "daemon off;"]

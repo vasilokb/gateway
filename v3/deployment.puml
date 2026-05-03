@@ -1,0 +1,81 @@
+﻿@startuml deployment-v3
+!theme plain
+skinparam componentStyle uml2
+skinparam rectangleBorderColor #444444
+skinparam packageBorderColor #888888
+
+title Версия 3: Gateway API + API Gateway\n(Эволюция стандарта - без Vendor Lock-in)
+
+actor "Внешний клиент\n(HTTP + Bearer JWT)" as client
+
+package "DMZ (Perimeter Network)" #FFE0B2 {
+    rectangle "== LoadBalancer\n== minikube tunnel\n---\nТочка соприкосновения\nвнешней сети и кластера" as lb #FFCC80
+}
+
+package "Kubernetes Cluster" {
+
+    package "Gateway API Layer\n(Слой маршрутизации L7 - СТАНДАРТ)\n== Замена Ingress Controller ==" #BBDEFB {
+
+        rectangle "== gateway.yaml\n== kind: Gateway\n---\napiVersion: gateway.networking.k8s.io/v1\n---\nmetadata.name: hello-gateway\ngatewayClassName: nginx\n---\nListeners:\n  - name: http\n    protocol: HTTP\n    port: 80\n---\nРоль: Инфраструктурная точка входа\nВладелец: Платформенная команда\n---\nGatewayClass = реализация\nnginx = NGINX Gateway Fabric" as gw #90CAF9
+
+        rectangle "== httproute.yaml\n== kind: HTTPRoute\n---\napiVersion: gateway.networking.k8s.io/v1\n---\nmetadata.name: hello-route\nparentRefs: hello-gateway\nhostnames: hello.local\n---\nrules:\n  matches: path: /\n  backendRefs:\n    api-gateway :80\n  filters:\n    RequestHeaderModifier:\n      add: X-Gateway-Type\n---\nРоль: Декларативный маршрут\nВладелец: Команда разработки\n---\nНативные fields, не annotations!\nСтандарт Kubernetes, не vendor" as route #64B5F6
+
+        rectangle "== NGINX Gateway Fabric\n== (отдельный Deployment)\n---\nNamespace: nginx-gateway\nGatewayClass: nginx\nController:\n  gateway.nginx.org/\n  nginx-gateway-controller\n---\nРоль: Data Plane (NGINX)\nControl Plane (controller)\n---\nПод капотом тот же NGINX\nНо API стандарт Gateway API" as ngf #42A5F5
+    }
+
+    package "API Gateway Layer\n(Слой интеллекта и безопасности)\n== ИДЕНТИЧЕН v2 ==\n== Никаких изменений ==" #C8E6C9 {
+
+        rectangle "== api-gateway.yaml\n== kind: Deployment (2 replicas)\n== kind: Service (ClusterIP :80)\n---\nimage: my-api-gateway:v2fix\n---\nРоль: Мозг (JWT + Canary + Rate)\nВладелец: Команда безопасности\n---\nФайл идентичен v2\nOpenResty не меняется" as gw_deploy #A5D6A7
+
+        rectangle "== nginx.conf + jwt-validator.lua\n== (идентичны v2)\n---\n1. JWT Auth Offloading\n2. Canary 90/10 (Lua)\n3. Rate Limiting 100 r/s\n4. X-User-ID / X-User-Role" as gw_conf #81C784
+    }
+
+    package "Service Layer\n(Слой абстракции L4)\n== ИДЕНТИЧЕН v2 ==" #E1BEE7 {
+        rectangle "== hello-service-v1\n== ClusterIP :80\n---\nStable (3 replicas)" as svc_v1 #CE93D8
+        rectangle "== hello-service-v2-beta\n== ClusterIP :80\n---\nCanary (1 replica)" as svc_v2 #BA68C8
+    }
+
+    package "Compute Layer\n(Слой исполнения)\n== ИДЕНТИЧЕН v2 ==" #FFF9C4 {
+        rectangle "== Deployment: hello-v1\n== replicas: 3" as dep_v1 #FFF176
+        rectangle "== Deployment: hello-v2-beta\n== replicas: 1" as dep_v2 #FFEE58
+    }
+}
+
+client -down-> lb : HTTP + Bearer JWT
+lb -down-> gw : forward
+gw .> ngf : NGINX data plane
+gw -down-> route : match rules
+route -down-> gw_deploy : :80
+
+gw_deploy .> gw_conf : Lua scripts
+gw_deploy -down-> svc_v1 : 90% (canary)
+gw_deploy -down-> svc_v2 : 10% (canary)
+
+svc_v1 -down-> dep_v1
+svc_v2 -down-> dep_v2
+
+legend bottom
+  |= Слой | v2 (Ingress) | v3 (Gateway API) | Изменился? |
+  | Точка входа | kind: Ingress | kind: Gateway + HTTPRoute | ДА |
+  | Реализация | NGINX Ingress Controller | NGINX Gateway Fabric | ДА |
+  | API Gateway | OpenResty | OpenResty (тот же) | НЕТ |
+  | JWT / Canary | nginx.conf + lua | nginx.conf + lua (тот же) | НЕТ |
+  | Backend pods | hello-v1 + v2-beta | hello-v1 + v2-beta (тот же) | НЕТ |
+
+  |= Роль | Владелец | Ресурс |
+  | Инфраструктура | Платформенная команда | Gateway (gateway.yaml) |
+  | Маршрутизация | Команда разработки | HTTPRoute (httproute.yaml) |
+  | Безопасность | Команда безопасности | API Gateway (api-gateway.yaml) |
+
+  **Ключевая разница v2 -> v3:**
+  - Ingress (vendor-specific) -> Gateway API (Kubernetes standard)
+  - Annotations (nginx.ingress.kubernetes.io/*) -> Native fields
+  - Один файл Ingress -> Разделение Gateway / HTTPRoute / Policy
+
+  **Что доказывает v3:**
+  - Нет Vendor Lock-in (стандартный API)
+  - Разделение ответственности по ролям
+  - Тот же NGINX под капотом, но стандартный интерфейс
+endlegend
+
+@enduml

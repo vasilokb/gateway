@@ -1,0 +1,10 @@
+FROM nginx:alpine
+
+RUN echo '#!/bin/sh' > /docker-entrypoint.sh
+RUN echo 'echo "<h1>HELLO ASTON V2-BETA</h1><p>Pod: $(hostname)</p>" > /usr/share/nginx/html/index.html' >> /docker-entrypoint.sh
+RUN echo 'exec nginx -g "daemon off;"' >> /docker-entrypoint.sh
+RUN chmod +x /docker-entrypoint.sh
+
+EXPOSE 80
+
+ENTRYPOINT ["/docker-entrypoint.sh"]
